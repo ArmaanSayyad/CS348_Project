@@ -3,13 +3,200 @@ import sqlite3
 from datetime import datetime, timedelta
 from database import get_db_connection, get_transaction_connection, init_database, DATABASE_PATH
 import os
-import time
+import re
 
 app = Flask(__name__)
 
 # Initialize database if it doesn't exist
 if not os.path.exists(DATABASE_PATH):
     init_database()
+
+# ============================================
+# STAGE 3: SQL INJECTION PREVENTION
+# Input Sanitization and Validation Helpers
+# ============================================
+
+def sanitize_string(value, max_length=255):
+    """
+    Sanitize string input to prevent injection attacks.
+    
+    Defense-in-depth: Even though we use prepared statements,
+    sanitizing input provides an additional layer of security.
+    
+    Actions:
+    1. Convert to string (type safety)
+    2. Strip leading/trailing whitespace
+    3. Remove control characters (ASCII 0-31 except tab, newline)
+    4. Limit length to prevent buffer overflow attacks
+    5. Remove null bytes which can truncate strings
+    """
+    if value is None:
+        return None
+    
+    # Convert to string
+    value = str(value)
+    
+    # Strip whitespace
+    value = value.strip()
+    
+    # Remove null bytes (can cause string truncation attacks)
+    value = value.replace('\x00', '')
+    
+    # Remove control characters except tab and newline
+    value = ''.join(char for char in value if ord(char) >= 32 or char in '\t\n')
+    
+    # Limit length
+    if len(value) > max_length:
+        value = value[:max_length]
+    
+    return value
+
+
+def validate_email(email):
+    """
+    Validate email format using regex.
+    Returns (is_valid, error_message)
+    """
+    if not email:
+        return False, "Email is required"
+    
+    # Basic email regex pattern
+    email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+    
+    if not re.match(email_pattern, email):
+        return False, "Invalid email format"
+    
+    if len(email) > 254:  # RFC 5321 limit
+        return False, "Email too long (max 254 characters)"
+    
+    return True, None
+
+
+def validate_phone(phone):
+    """
+    Validate phone number format.
+    Allows digits, spaces, dashes, parentheses, and plus sign.
+    Returns (is_valid, error_message)
+    """
+    if not phone:
+        return True, None  # Phone is optional
+    
+    # Allow only phone-safe characters
+    phone_pattern = r'^[\d\s\-\(\)\+\.]+$'
+    
+    if not re.match(phone_pattern, phone):
+        return False, "Invalid phone format (use only digits, spaces, dashes, parentheses)"
+    
+    if len(phone) > 20:
+        return False, "Phone number too long (max 20 characters)"
+    
+    return True, None
+
+
+def validate_age(age):
+    """
+    Validate age is a reasonable value.
+    Returns (is_valid, error_message)
+    """
+    if age is None:
+        return True, None  # Age is optional
+    
+    try:
+        age = int(age)
+    except (ValueError, TypeError):
+        return False, "Age must be a number"
+    
+    if age < 0:
+        return False, "Age cannot be negative"
+    
+    if age > 150:
+        return False, "Age must be 150 or less"
+    
+    return True, None
+
+
+def validate_name(name):
+    """
+    Validate name field.
+    Returns (is_valid, error_message)
+    """
+    if not name:
+        return False, "Name is required"
+    
+    if len(name) < 1:
+        return False, "Name cannot be empty"
+    
+    if len(name) > 100:
+        return False, "Name too long (max 100 characters)"
+    
+    return True, None
+
+
+def validate_member_data(data, is_update=False):
+    """
+    Validate all member data fields.
+    Returns (is_valid, errors_dict, sanitized_data)
+    """
+    errors = {}
+    sanitized = {}
+    
+    # Sanitize and validate name
+    sanitized['name'] = sanitize_string(data.get('name'), max_length=100)
+    is_valid, error = validate_name(sanitized['name'])
+    if not is_valid:
+        errors['name'] = error
+    
+    # Sanitize and validate email
+    sanitized['email'] = sanitize_string(data.get('email'), max_length=254)
+    is_valid, error = validate_email(sanitized['email'])
+    if not is_valid:
+        errors['email'] = error
+    
+    # Sanitize and validate phone
+    sanitized['phone'] = sanitize_string(data.get('phone', ''), max_length=20)
+    is_valid, error = validate_phone(sanitized['phone'])
+    if not is_valid:
+        errors['phone'] = error
+    
+    # Validate age
+    age = data.get('age')
+    if age is not None and age != '':
+        is_valid, error = validate_age(age)
+        if not is_valid:
+            errors['age'] = error
+        else:
+            sanitized['age'] = int(age)
+    else:
+        sanitized['age'] = None
+    
+    # Validate status (whitelist approach)
+    status = data.get('status', 'active')
+    if status not in ['active', 'inactive']:
+        errors['status'] = "Status must be 'active' or 'inactive'"
+    else:
+        sanitized['status'] = status
+    
+    return len(errors) == 0, errors, sanitized
+
+
+def safe_error_response(error, context="operation"):
+    """
+    Return a safe error message that doesn't expose SQL details.
+    This prevents information leakage that could help attackers.
+    """
+    error_str = str(error).lower()
+    
+    # Map common database errors to safe messages
+    if 'unique constraint' in error_str or 'unique' in error_str:
+        return "A record with this information already exists"
+    elif 'foreign key' in error_str:
+        return "Referenced record does not exist"
+    elif 'not null' in error_str:
+        return "Required field is missing"
+    else:
+        # Generic message that doesn't expose internals
+        return f"Unable to complete {context}. Please check your input and try again."
+
 
 # ============================================
 # REQUIREMENT 1: CRUD OPERATIONS ON MEMBERS
@@ -49,26 +236,43 @@ def get_member(member_id):
 
 @app.route('/api/members', methods=['POST'])
 def create_member():
-    """INSERT - Create a new member (Requirement 1a)"""
+    """
+    INSERT - Create a new member (Requirement 1a)
+    
+    SQL Injection Prevention (Stage 3):
+    1. Input Sanitization - sanitize_string() removes dangerous characters
+    2. Input Validation - validate_member_data() checks format and constraints
+    3. Prepared Statements - ? placeholders separate SQL from data
+    4. Safe Error Messages - safe_error_response() hides SQL details
+    """
     data = request.json
     
-    # Validate input
-    if not data.get('name') or not data.get('email'):
-        return jsonify({'error': 'Name and email are required'}), 400
+    if not data:
+        return jsonify({'error': 'No data provided'}), 400
+    
+    # STEP 1 & 2: Sanitize and validate all input
+    is_valid, errors, sanitized = validate_member_data(data)
+    
+    if not is_valid:
+        return jsonify({
+            'error': 'Validation failed',
+            'details': errors
+        }), 400
     
     conn = get_db_connection()
     try:
-        # Using prepared statement to prevent SQL injection
+        # STEP 3: Using prepared statement to prevent SQL injection
+        # The ? placeholders ensure user input is treated as DATA, not SQL code
         cursor = conn.execute('''
             INSERT INTO members (name, email, phone, age, membership_date, status)
             VALUES (?, ?, ?, ?, ?, ?)
         ''', (
-            data['name'],
-            data['email'],
-            data.get('phone', ''),
-            data.get('age'),
+            sanitized['name'],      # Sanitized and validated
+            sanitized['email'],     # Sanitized and validated
+            sanitized['phone'],     # Sanitized and validated
+            sanitized['age'],       # Validated as integer or None
             data.get('membership_date', datetime.now().date().isoformat()),
-            data.get('status', 'active')
+            sanitized['status']     # Validated against whitelist
         ))
         conn.commit()
         member_id = cursor.lastrowid
@@ -76,35 +280,67 @@ def create_member():
         return jsonify({'success': True, 'member_id': member_id, 'message': 'Member created successfully'}), 201
     except sqlite3.IntegrityError as e:
         conn.close()
-        return jsonify({'error': f'Database error: {str(e)}'}), 400
+        # STEP 4: Safe error message that doesn't expose SQL details
+        return jsonify({'error': safe_error_response(e, 'member creation')}), 400
+    except Exception as e:
+        conn.close()
+        return jsonify({'error': safe_error_response(e, 'member creation')}), 500
 
 @app.route('/api/members/<int:member_id>', methods=['PUT'])
 def update_member(member_id):
-    """UPDATE - Update an existing member (Requirement 1a)"""
+    """
+    UPDATE - Update an existing member (Requirement 1a)
+    
+    SQL Injection Prevention (Stage 3):
+    1. Input Sanitization - sanitize_string() removes dangerous characters
+    2. Input Validation - validate_member_data() checks format and constraints
+    3. Prepared Statements - ? placeholders separate SQL from data
+    4. Safe Error Messages - safe_error_response() hides SQL details
+    """
     data = request.json
     
+    if not data:
+        return jsonify({'error': 'No data provided'}), 400
+    
+    # STEP 1 & 2: Sanitize and validate all input
+    is_valid, errors, sanitized = validate_member_data(data, is_update=True)
+    
+    if not is_valid:
+        return jsonify({
+            'error': 'Validation failed',
+            'details': errors
+        }), 400
+    
     conn = get_db_connection()
-    # Using prepared statement to prevent SQL injection
-    cursor = conn.execute('''
-        UPDATE members
-        SET name = ?, email = ?, phone = ?, age = ?, status = ?
-        WHERE member_id = ?
-    ''', (
-        data['name'],
-        data['email'],
-        data.get('phone', ''),
-        data.get('age'),
-        data.get('status', 'active'),
-        member_id
-    ))
-    conn.commit()
-    
-    if cursor.rowcount == 0:
+    try:
+        # STEP 3: Using prepared statement to prevent SQL injection
+        cursor = conn.execute('''
+            UPDATE members
+            SET name = ?, email = ?, phone = ?, age = ?, status = ?
+            WHERE member_id = ?
+        ''', (
+            sanitized['name'],      # Sanitized and validated
+            sanitized['email'],     # Sanitized and validated
+            sanitized['phone'],     # Sanitized and validated
+            sanitized['age'],       # Validated as integer or None
+            sanitized['status'],    # Validated against whitelist
+            member_id               # From URL parameter (integer enforced by Flask)
+        ))
+        conn.commit()
+        
+        if cursor.rowcount == 0:
+            conn.close()
+            return jsonify({'error': 'Member not found'}), 404
+        
         conn.close()
-        return jsonify({'error': 'Member not found'}), 404
-    
-    conn.close()
-    return jsonify({'success': True, 'message': 'Member updated successfully'})
+        return jsonify({'success': True, 'message': 'Member updated successfully'})
+    except sqlite3.IntegrityError as e:
+        conn.close()
+        # STEP 4: Safe error message
+        return jsonify({'error': safe_error_response(e, 'member update')}), 400
+    except Exception as e:
+        conn.close()
+        return jsonify({'error': safe_error_response(e, 'member update')}), 500
 
 @app.route('/api/members/<int:member_id>', methods=['DELETE'])
 def delete_member(member_id):
@@ -497,218 +733,6 @@ def return_book(checkout_id):
             'error': f'Unexpected error: {str(e)}',
             'transaction_info': 'Transaction rolled back'
         }), 500
-
-# ============================================
-# STAGE 3: TRANSACTIONS DEMONSTRATION
-# ============================================
-
-@app.route('/transactions')
-def transactions_page():
-    """
-    Transactions demonstration page (Stage 3 Requirement)
-    Shows how transactions work and demonstrates concurrent access scenarios
-    """
-    return render_template('transactions.html')
-
-
-@app.route('/api/transactions/info', methods=['GET'])
-def get_transaction_info():
-    """
-    Get information about how transactions are implemented in this application.
-    This endpoint is used for the Stage 3 demo to explain transaction concepts.
-    """
-    return jsonify({
-        'database': 'SQLite',
-        'isolation_levels_supported': ['DEFERRED', 'IMMEDIATE', 'EXCLUSIVE'],
-        'default_isolation_level': 'IMMEDIATE',
-        'transactional_operations': [
-            {
-                'endpoint': 'POST /api/checkouts',
-                'operations': ['INSERT checkout record', 'UPDATE book available_copies'],
-                'isolation_level': 'IMMEDIATE',
-                'description': 'Creates a checkout and decrements available copies atomically'
-            },
-            {
-                'endpoint': 'PUT /api/checkouts/<id>/return',
-                'operations': ['UPDATE checkout status', 'UPDATE book available_copies'],
-                'isolation_level': 'IMMEDIATE',
-                'description': 'Returns a book and increments available copies atomically'
-            }
-        ],
-        'isolation_level_explanations': {
-            'DEFERRED': 'Locks are acquired only when needed. Good for read-heavy workloads.',
-            'IMMEDIATE': 'Write lock acquired at BEGIN. Prevents write conflicts between transactions.',
-            'EXCLUSIVE': 'Full exclusive lock. No other connections can read or write.'
-        },
-        'why_immediate': 'We use IMMEDIATE isolation level because checkout/return operations '
-                        'modify multiple tables. IMMEDIATE ensures that once we start a transaction, '
-                        'no other transaction can modify the same data until we commit or rollback.'
-    })
-
-
-@app.route('/api/transactions/simulate-concurrent', methods=['POST'])
-def simulate_concurrent_access():
-    """
-    Simulate a concurrent access scenario to demonstrate transaction isolation.
-    
-    This endpoint simulates what would happen if two users tried to checkout
-    the same book simultaneously. With proper transaction handling:
-    - User 1 gets the lock first and completes their checkout
-    - User 2 waits for the lock, then either succeeds or fails based on availability
-    
-    Without transactions, both users might read available_copies=1 and both
-    try to checkout, leaving available_copies=-1 (data corruption).
-    """
-    data = request.json
-    book_id = data.get('book_id')
-    simulate_delay = data.get('delay', 2)  # Seconds to hold the lock
-    
-    conn = get_transaction_connection(isolation_level='EXCLUSIVE')  # Use EXCLUSIVE for demo
-    
-    try:
-        # Read current state
-        book = conn.execute(
-            'SELECT title, available_copies FROM books WHERE book_id = ?',
-            (book_id,)
-        ).fetchone()
-        
-        if book is None:
-            conn.rollback()
-            conn.close()
-            return jsonify({'error': 'Book not found'}), 404
-        
-        initial_copies = book['available_copies']
-        
-        # Simulate processing time (this holds the lock)
-        time.sleep(simulate_delay)
-        
-        # Check availability after the delay
-        if initial_copies <= 0:
-            conn.rollback()
-            conn.close()
-            return jsonify({
-                'success': False,
-                'message': 'Book not available',
-                'initial_copies': initial_copies,
-                'simulation_info': f'Lock held for {simulate_delay} seconds, then released (no change made)'
-            })
-        
-        # In a real scenario, we would do the checkout here
-        # For demo purposes, we just show that the lock was held
-        conn.rollback()  # We don't actually make changes in this simulation
-        conn.close()
-        
-        return jsonify({
-            'success': True,
-            'message': 'Simulation completed',
-            'book_title': book['title'],
-            'available_copies': initial_copies,
-            'simulation_info': f'EXCLUSIVE lock held for {simulate_delay} seconds. '
-                              f'Other transactions would wait during this time.'
-        })
-        
-    except sqlite3.OperationalError as e:
-        conn.rollback()
-        conn.close()
-        return jsonify({
-            'error': f'Lock conflict: {str(e)}',
-            'simulation_info': 'Another transaction is holding the lock. This demonstrates isolation!'
-        }), 503
-
-
-@app.route('/api/transactions/test-rollback', methods=['POST'])
-def test_rollback():
-    """
-    Demonstrate rollback behavior by intentionally causing an error mid-transaction.
-    
-    This endpoint shows that if an error occurs after the first operation
-    but before the commit, all changes are rolled back.
-    """
-    data = request.json
-    book_id = data.get('book_id', 1)
-    member_id = data.get('member_id', 1)
-    simulate_error = data.get('simulate_error', True)
-    
-    conn = get_transaction_connection(isolation_level='IMMEDIATE')
-    
-    try:
-        # Get initial state
-        book_before = conn.execute(
-            'SELECT available_copies FROM books WHERE book_id = ?',
-            (book_id,)
-        ).fetchone()
-        
-        if book_before is None:
-            conn.rollback()
-            conn.close()
-            return jsonify({'error': 'Book not found'}), 404
-        
-        initial_copies = book_before['available_copies']
-        
-        # OPERATION 1: Decrement available copies (this will be rolled back if error occurs)
-        conn.execute('''
-            UPDATE books SET available_copies = available_copies - 1 WHERE book_id = ?
-        ''', (book_id,))
-        
-        # Check the "in-transaction" state (not yet committed)
-        book_during = conn.execute(
-            'SELECT available_copies FROM books WHERE book_id = ?',
-            (book_id,)
-        ).fetchone()
-        
-        mid_transaction_copies = book_during['available_copies']
-        
-        if simulate_error:
-            # Simulate an error (e.g., network issue, constraint violation)
-            # This will trigger rollback
-            raise Exception("Simulated error to demonstrate rollback")
-        
-        # OPERATION 2: Would create checkout record (we never get here if error)
-        checkout_date = datetime.now().date().isoformat()
-        due_date = (datetime.now().date() + timedelta(days=14)).isoformat()
-        conn.execute('''
-            INSERT INTO checkouts (book_id, member_id, checkout_date, due_date, status)
-            VALUES (?, ?, ?, ?, 'checked_out')
-        ''', (book_id, member_id, checkout_date, due_date))
-        
-        conn.commit()
-        conn.close()
-        
-        return jsonify({
-            'success': True,
-            'message': 'Transaction committed (no error simulated)',
-            'initial_copies': initial_copies,
-            'final_copies': mid_transaction_copies
-        })
-        
-    except Exception as e:
-        # ROLLBACK - undo all changes made in this transaction
-        conn.rollback()
-        
-        # Verify the rollback worked by checking the current state
-        conn2 = get_db_connection()
-        book_after = conn2.execute(
-            'SELECT available_copies FROM books WHERE book_id = ?',
-            (book_id,)
-        ).fetchone()
-        conn2.close()
-        conn.close()
-        
-        final_copies = book_after['available_copies'] if book_after else None
-        
-        return jsonify({
-            'success': False,
-            'message': 'Transaction rolled back due to error',
-            'error': str(e),
-            'initial_copies': initial_copies,
-            'mid_transaction_copies': mid_transaction_copies,
-            'final_copies_after_rollback': final_copies,
-            'rollback_verified': initial_copies == final_copies,
-            'explanation': 'Even though available_copies was decremented to '
-                          f'{mid_transaction_copies} during the transaction, '
-                          f'the ROLLBACK restored it to {final_copies}.'
-        })
-
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

@@ -170,7 +170,6 @@ except Exception as e:
 | Books | `/books` | Book catalog with dynamic dropdowns |
 | Checkouts | `/checkouts` | Book checkout/return management |
 | Reports | `/reports` | Filtering by age/date ranges with statistics |
-| Transactions | `/transactions` | Stage 3: Transaction demos and explanations |
 
 ---
 
@@ -193,8 +192,7 @@ CS348_Project/
     ├── members.html       # Members CRUD (Requirement 1)
     ├── reports.html       # Filtering & Reports (Requirement 2)
     ├── books.html         # Books with dynamic dropdowns (Requirement 3)
-    ├── checkouts.html     # Checkouts with dynamic dropdowns (Requirement 3)
-    └── transactions.html  # Transactions demo (Stage 3)
+    └── checkouts.html     # Checkouts with dynamic dropdowns (Requirement 3)
 ```
 
 ---
