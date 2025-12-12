@@ -117,3 +117,6 @@ Thumbs.db
 
 # Local configuration
 *.local
+
+# Demo script (local only)
+VIDEO_DEMO_SCRIPT.md

@@ -20,6 +20,7 @@ A complete Library Management System that demonstrates database concepts includi
 - ✅ Dynamic UI components populated from database
 - ✅ Indexes for query optimization
 - ✅ Transactions with isolation levels and rollback support
+- ✅ Input sanitization and validation (defense-in-depth security)
 
 ---
 
@@ -54,9 +55,13 @@ A complete Library Management System that demonstrates database concepts includi
 
 ## 🔒 Security Features (Stage 3)
 
-### SQL Injection Protection
+### SQL Injection Protection - Defense in Depth
 
-All database queries use **prepared statements** (parameterized queries):
+We implement **multiple layers** of protection against SQL injection:
+
+#### 1. Prepared Statements (Primary Defense)
+
+All database queries use parameterized queries with `?` placeholders:
 
 ```python
 # ❌ VULNERABLE (String concatenation - DO NOT USE)
@@ -66,12 +71,57 @@ cursor.execute(f"SELECT * FROM members WHERE member_id = {user_input}")
 cursor.execute('SELECT * FROM members WHERE member_id = ?', (user_input,))
 ```
 
+#### 2. Input Sanitization (`sanitize_string()` - Lines 27-56)
+
+Before data reaches the database, we sanitize all string inputs:
+- Strip leading/trailing whitespace
+- Remove null bytes (prevents string truncation attacks)
+- Remove control characters (ASCII 0-31)
+- Enforce maximum length limits
+
+```python
+def sanitize_string(value, max_length=255):
+    value = str(value).strip()
+    value = value.replace('\x00', '')  # Remove null bytes
+    value = ''.join(char for char in value if ord(char) >= 32 or char in '\t\n')
+    return value[:max_length]
+```
+
+#### 3. Input Validation (Lines 59-150)
+
+We validate all inputs before processing:
+
+| Function | Validates |
+|----------|-----------|
+| `validate_email()` | Email format using regex, max 254 chars |
+| `validate_phone()` | Only digits, dashes, spaces, parentheses |
+| `validate_age()` | Integer between 0-150 |
+| `validate_name()` | Required, 1-100 characters |
+
+#### 4. Whitelist Validation
+
+For fields with known valid values, we use whitelist validation:
+
+```python
+if status not in ['active', 'inactive']:
+    return error  # Reject unknown values
+```
+
+#### 5. Safe Error Messages (`safe_error_response()` - Lines 153-168)
+
+Error messages never expose SQL details to users:
+
+```python
+# Instead of: "UNIQUE constraint failed: members.email"
+# We return: "A record with this information already exists"
+```
+
 **Implementation locations in `app.py`:**
-- Lines 61-71: INSERT member with prepared statement
-- Lines 87-98: UPDATE member with prepared statement  
-- Lines 124: DELETE member with prepared statement
-- Lines 153-163: Age range filtering with prepared statement
-- Lines 179-201: Date range filtering with prepared statement
+- Lines 238-288: INSERT member with full validation pipeline
+- Lines 290-344: UPDATE member with full validation pipeline
+- Lines 346-378: DELETE member with prepared statement
+- Lines 381-403: Age range filtering with prepared statement
+- Lines 406-440: Date range filtering with prepared statement
 
 ---
 
@@ -184,7 +234,6 @@ CS348_Project/
 ├── start.sh               # Quick start shell script
 ├── README.md              # This file
 ├── .gitignore             # Git ignore rules
-├── VIDEO_DEMO_SCRIPT.md   # Demo presentation script
 ├── static/                # Static assets (if any)
 └── templates/
     ├── base.html          # Base template with navigation
@@ -212,9 +261,9 @@ CS348_Project/
 
 | Requirement | Grade % | Implementation |
 |-------------|---------|----------------|
-| SQL Injection Protection | 9% | All queries use prepared statements with `?` placeholders |
+| SQL Injection Protection | 9% | Defense-in-depth: Prepared statements, input sanitization, input validation, whitelist validation, safe error messages |
 | Indexes | 8% | 6 indexes supporting reports, filtering, and dropdown queries |
-| Transactions & Isolation | 8% | IMMEDIATE isolation level, explicit commit/rollback |
+| Transactions & Isolation | 8% | IMMEDIATE isolation level, explicit commit/rollback, atomic multi-table operations |
 
 ---
 
@@ -225,7 +274,7 @@ CS348_Project/
 | Database | SQLite | Simple setup, supports transactions and indexes |
 | Backend | Python + Flask | Clear code structure, easy to demonstrate |
 | Frontend | HTML/CSS/JS | Clean, responsive UI |
-| Security | Prepared Statements | Industry standard SQL injection prevention |
+| Security | Defense-in-depth | Prepared statements, input sanitization, validation, safe errors |
 
 ---
 
