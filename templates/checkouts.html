@@ -1,0 +1,345 @@
+{% extends "base.html" %}
+
+{% block title %}Checkouts Management{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+    <h2 style="margin: 0;">Checkouts Management</h2>
+    <button class="btn btn-primary" onclick="openCheckoutModal()">+ New Checkout</button>
+</div>
+
+<div id="alertContainer"></div>
+
+<!-- Filter Bar -->
+<div style="background: #f9fafb; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+    <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 200px;">
+            <input type="text" id="searchInput" placeholder="🔍 Search by book title or member..." 
+                   style="width: 100%; padding: 10px; border: 2px solid #e5e7eb; border-radius: 8px;"
+                   onkeyup="filterCheckouts()">
+        </div>
+        <div style="min-width: 150px;">
+            <select id="statusFilter" style="width: 100%; padding: 10px;" onchange="filterCheckouts()">
+                <option value="all">All Status</option>
+                <option value="checked_out">Checked Out</option>
+                <option value="returned">Returned</option>
+                <option value="overdue">Overdue</option>
+            </select>
+        </div>
+        <div style="min-width: 150px;">
+            <input type="date" id="startDateFilter" style="width: 100%; padding: 10px;" onchange="filterCheckouts()">
+        </div>
+        <div style="min-width: 150px;">
+            <input type="date" id="endDateFilter" style="width: 100%; padding: 10px;" onchange="filterCheckouts()">
+        </div>
+        <button class="btn btn-warning" onclick="clearFilters()" style="padding: 10px 20px;">Clear Filters</button>
+    </div>
+    <div id="filterStatus" style="margin-top: 10px; color: #667eea; font-weight: 600;"></div>
+</div>
+
+<table id="checkoutsTable">
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Book</th>
+            <th>Author</th>
+            <th>Member</th>
+            <th>Checkout Date</th>
+            <th>Due Date</th>
+            <th>Return Date</th>
+            <th>Status</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        <!-- Checkouts will be loaded here -->
+    </tbody>
+</table>
+
+<!-- Checkout Modal -->
+<div id="checkoutModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>New Book Checkout</h3>
+            <span class="close" onclick="closeModal()">&times;</span>
+        </div>
+        <form id="checkoutForm">
+            <div class="form-group">
+                <label for="memberId">Member * <span style="color: #667eea; font-size: 12px;">(Loaded from database)</span></label>
+                <select id="memberId" required>
+                    <option value="">-- Select Member --</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label for="bookId">Available Books * <span style="color: #667eea; font-size: 12px;">(Only showing available books from database)</span></label>
+                <select id="bookId" required>
+                    <option value="">-- Select Book --</option>
+                </select>
+            </div>
+            
+            <div style="background: #fef3c7; padding: 15px; border-radius: 8px; margin: 15px 0;">
+                <p style="color: #92400e; margin: 0; font-size: 14px;">
+                    <strong>📅 Note:</strong> Books will be automatically due 14 days from checkout date.
+                </p>
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <button type="submit" class="btn btn-success">Checkout Book</button>
+                <button type="button" class="btn btn-danger" onclick="closeModal()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let currentCheckouts = [];
+
+    // Load checkouts on page load
+    document.addEventListener('DOMContentLoaded', () => {
+        loadCheckouts();
+    });
+
+    // Load all checkouts
+    async function loadCheckouts() {
+        try {
+            const response = await fetch('/api/checkouts');
+            currentCheckouts = await response.json();
+            renderCheckouts();
+        } catch (error) {
+            showAlert('Error loading checkouts: ' + error.message, 'error');
+        }
+    }
+
+    // Helper function to check if overdue
+    function isOverdue(checkout) {
+        return checkout.status === 'checked_out' && new Date(checkout.due_date) < new Date();
+    }
+
+    // Render checkouts table
+    function renderCheckouts(checkoutsToRender = null) {
+        const tbody = document.querySelector('#checkoutsTable tbody');
+        tbody.innerHTML = '';
+        
+        const checkouts = checkoutsToRender || currentCheckouts;
+        
+        if (checkouts.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; padding: 30px; color: #6b7280;">No checkouts found matching the filters</td></tr>';
+            return;
+        }
+        
+        checkouts.forEach(checkout => {
+            const row = document.createElement('tr');
+            const overdueStatus = isOverdue(checkout);
+            
+            row.innerHTML = `
+                <td>${checkout.checkout_id}</td>
+                <td><strong>${checkout.book_title}</strong></td>
+                <td>${checkout.author_name}</td>
+                <td>${checkout.member_name}</td>
+                <td>${checkout.checkout_date}</td>
+                <td style="${overdueStatus ? 'color: #ef4444; font-weight: bold;' : ''}">${checkout.due_date}${overdueStatus ? ' ⚠️' : ''}</td>
+                <td>${checkout.return_date || '-'}</td>
+                <td>
+                    <span class="badge badge-${checkout.status === 'returned' ? 'success' : overdueStatus ? 'danger' : 'warning'}">
+                        ${checkout.status === 'returned' ? 'Returned' : overdueStatus ? 'OVERDUE' : 'Checked Out'}
+                    </span>
+                </td>
+                <td>
+                    ${checkout.status === 'checked_out' 
+                        ? `<button class="btn btn-success" style="padding: 8px 16px;" onclick="returnBook(${checkout.checkout_id})">Return Book</button>`
+                        : '<span style="color: #6b7280;">Completed</span>'}
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+    }
+
+    // Filter checkouts based on search criteria
+    function filterCheckouts() {
+        const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+        const statusFilter = document.getElementById('statusFilter').value;
+        const startDate = document.getElementById('startDateFilter').value;
+        const endDate = document.getElementById('endDateFilter').value;
+        
+        const filtered = currentCheckouts.filter(checkout => {
+            // Search by book title or member name
+            const matchesSearch = checkout.book_title.toLowerCase().includes(searchTerm) || 
+                                 checkout.member_name.toLowerCase().includes(searchTerm);
+            
+            // Filter by status
+            let matchesStatus = true;
+            if (statusFilter === 'checked_out') {
+                matchesStatus = checkout.status === 'checked_out' && !isOverdue(checkout);
+            } else if (statusFilter === 'returned') {
+                matchesStatus = checkout.status === 'returned';
+            } else if (statusFilter === 'overdue') {
+                matchesStatus = isOverdue(checkout);
+            }
+            
+            // Filter by date range
+            let matchesDate = true;
+            const checkoutDate = new Date(checkout.checkout_date);
+            if (startDate) {
+                matchesDate = matchesDate && checkoutDate >= new Date(startDate);
+            }
+            if (endDate) {
+                matchesDate = matchesDate && checkoutDate <= new Date(endDate);
+            }
+            
+            return matchesSearch && matchesStatus && matchesDate;
+        });
+        
+        renderCheckouts(filtered);
+        
+        // Update filter status
+        const statusDiv = document.getElementById('filterStatus');
+        if (filtered.length === currentCheckouts.length) {
+            statusDiv.textContent = '';
+        } else {
+            statusDiv.textContent = `Showing ${filtered.length} of ${currentCheckouts.length} checkouts`;
+        }
+    }
+
+    // Clear all filters
+    function clearFilters() {
+        document.getElementById('searchInput').value = '';
+        document.getElementById('statusFilter').value = 'all';
+        document.getElementById('startDateFilter').value = '';
+        document.getElementById('endDateFilter').value = '';
+        document.getElementById('filterStatus').textContent = '';
+        renderCheckouts();
+    }
+
+    // Open checkout modal
+    async function openCheckoutModal() {
+        document.getElementById('checkoutForm').reset();
+        
+        // Load members and available books from database (Requirement 3c)
+        await loadMembers();
+        await loadAvailableBooks();
+        
+        document.getElementById('checkoutModal').classList.add('active');
+    }
+
+    // Load members for dropdown (dynamic from database)
+    async function loadMembers() {
+        try {
+            const response = await fetch('/api/members');
+            const members = await response.json();
+            
+            const select = document.getElementById('memberId');
+            select.innerHTML = '<option value="">-- Select Member --</option>';
+            
+            // Only show active members
+            members.filter(m => m.status === 'active').forEach(member => {
+                const option = document.createElement('option');
+                option.value = member.member_id;
+                option.textContent = `${member.name} (${member.email})`;
+                select.appendChild(option);
+            });
+        } catch (error) {
+            showAlert('Error loading members: ' + error.message, 'error');
+        }
+    }
+
+    // Load available books for dropdown (dynamic from database)
+    async function loadAvailableBooks() {
+        try {
+            const response = await fetch('/api/books/available');
+            const books = await response.json();
+            
+            const select = document.getElementById('bookId');
+            select.innerHTML = '<option value="">-- Select Book --</option>';
+            
+            if (books.length === 0) {
+                select.innerHTML += '<option value="" disabled>No books available</option>';
+            } else {
+                books.forEach(book => {
+                    const option = document.createElement('option');
+                    option.value = book.book_id;
+                    option.textContent = `${book.title} by ${book.author_name} (${book.available_copies} available)`;
+                    select.appendChild(option);
+                });
+            }
+        } catch (error) {
+            showAlert('Error loading books: ' + error.message, 'error');
+        }
+    }
+
+    // Close modal
+    function closeModal() {
+        document.getElementById('checkoutModal').classList.remove('active');
+    }
+
+    // Handle checkout form submission
+    document.getElementById('checkoutForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const data = {
+            member_id: document.getElementById('memberId').value,
+            book_id: document.getElementById('bookId').value
+        };
+        
+        try {
+            const response = await fetch('/api/checkouts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                showAlert(result.message, 'success');
+                closeModal();
+                loadCheckouts();
+            } else {
+                showAlert(result.error, 'error');
+            }
+        } catch (error) {
+            showAlert('Error creating checkout: ' + error.message, 'error');
+        }
+    });
+
+    // Return a book
+    async function returnBook(checkoutId) {
+        if (!confirm('Mark this book as returned?')) {
+            return;
+        }
+        
+        try {
+            const response = await fetch(`/api/checkouts/${checkoutId}/return`, {
+                method: 'PUT'
+            });
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                showAlert(result.message, 'success');
+                loadCheckouts();
+            } else {
+                showAlert(result.error, 'error');
+            }
+        } catch (error) {
+            showAlert('Error returning book: ' + error.message, 'error');
+        }
+    }
+
+    // Show alert message
+    function showAlert(message, type) {
+        const alertContainer = document.getElementById('alertContainer');
+        const alert = document.createElement('div');
+        alert.className = `alert alert-${type}`;
+        alert.textContent = message;
+        alertContainer.appendChild(alert);
+        
+        setTimeout(() => {
+            alert.remove();
+        }, 5000);
+    }
+</script>
+{% endblock %}
+

@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+
+{% block title %}Books Management{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+    <h2 style="margin: 0;">Books Catalog</h2>
+    <button class="btn btn-primary" onclick="openAddModal()">+ Add New Book</button>
+</div>
+
+<div id="alertContainer"></div>
+
+<!-- Filter Bar -->
+<div style="background: #f9fafb; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+    <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 200px;">
+            <input type="text" id="searchInput" placeholder="🔍 Search by title or ISBN..." 
+                   style="width: 100%; padding: 10px; border: 2px solid #e5e7eb; border-radius: 8px;"
+                   onkeyup="filterBooks()">
+        </div>
+        <div style="min-width: 150px;">
+            <select id="authorFilter" style="width: 100%; padding: 10px;" onchange="filterBooks()">
+                <option value="all">All Authors</option>
+            </select>
+        </div>
+        <div style="min-width: 150px;">
+            <select id="categoryFilter" style="width: 100%; padding: 10px;" onchange="filterBooks()">
+                <option value="all">All Categories</option>
+            </select>
+        </div>
+        <div style="min-width: 150px;">
+            <select id="availabilityFilter" style="width: 100%; padding: 10px;" onchange="filterBooks()">
+                <option value="all">All Books</option>
+                <option value="available">Available Only</option>
+                <option value="unavailable">Checked Out</option>
+            </select>
+        </div>
+        <button class="btn btn-warning" onclick="clearFilters()" style="padding: 10px 20px;">Clear Filters</button>
+    </div>
+    <div id="filterStatus" style="margin-top: 10px; color: #667eea; font-weight: 600;"></div>
+</div>
+
+<table id="booksTable">
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Title</th>
+            <th>ISBN</th>
+            <th>Author</th>
+            <th>Category</th>
+            <th>Year</th>
+            <th>Total Copies</th>
+            <th>Available</th>
+        </tr>
+    </thead>
+    <tbody>
+        <!-- Books will be loaded here -->
+    </tbody>
+</table>
+
+<!-- Add Book Modal -->
+<div id="bookModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>Add New Book</h3>
+            <span class="close" onclick="closeModal()">&times;</span>
+        </div>
+        <form id="bookForm">
+            <div class="form-group">
+                <label for="title">Title *</label>
+                <input type="text" id="title" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="isbn">ISBN</label>
+                <input type="text" id="isbn">
+            </div>
+            
+            <div class="form-group">
+                <label for="authorId">Author * <span style="color: #667eea; font-size: 12px;">(Loaded from database)</span></label>
+                <select id="authorId" required>
+                    <option value="">-- Select Author --</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label for="categoryId">Category * <span style="color: #667eea; font-size: 12px;">(Loaded from database)</span></label>
+                <select id="categoryId" required>
+                    <option value="">-- Select Category --</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label for="publicationYear">Publication Year</label>
+                <input type="number" id="publicationYear" min="1000" max="2100">
+            </div>
+            
+            <div class="form-group">
+                <label for="totalCopies">Total Copies</label>
+                <input type="number" id="totalCopies" value="1" min="1">
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <button type="submit" class="btn btn-success">Add Book</button>
+                <button type="button" class="btn btn-danger" onclick="closeModal()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let currentBooks = [];
+    let allAuthors = [];
+    let allCategories = [];
+
+    // Load data on page load
+    document.addEventListener('DOMContentLoaded', () => {
+        loadBooks();
+        loadFilterDropdowns();
+    });
+
+    // Load all books from API
+    async function loadBooks() {
+        try {
+            const response = await fetch('/api/books');
+            currentBooks = await response.json();
+            renderBooks();
+        } catch (error) {
+            showAlert('Error loading books: ' + error.message, 'error');
+        }
+    }
+
+    // Load authors and categories for filter dropdowns
+    async function loadFilterDropdowns() {
+        try {
+            // Load authors
+            const authorsResponse = await fetch('/api/authors');
+            allAuthors = await authorsResponse.json();
+            const authorFilter = document.getElementById('authorFilter');
+            allAuthors.forEach(author => {
+                const option = document.createElement('option');
+                option.value = author.name;
+                option.textContent = author.name;
+                authorFilter.appendChild(option);
+            });
+
+            // Load categories
+            const categoriesResponse = await fetch('/api/categories');
+            allCategories = await categoriesResponse.json();
+            const categoryFilter = document.getElementById('categoryFilter');
+            allCategories.forEach(category => {
+                const option = document.createElement('option');
+                option.value = category.category_name;
+                option.textContent = category.category_name;
+                categoryFilter.appendChild(option);
+            });
+        } catch (error) {
+            console.error('Error loading filter dropdowns:', error);
+        }
+    }
+
+    // Render books table
+    function renderBooks(booksToRender = null) {
+        const tbody = document.querySelector('#booksTable tbody');
+        tbody.innerHTML = '';
+        
+        const books = booksToRender || currentBooks;
+        
+        if (books.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 30px; color: #6b7280;">No books found matching the filters</td></tr>';
+            return;
+        }
+        
+        books.forEach(book => {
+            const row = document.createElement('tr');
+            const availabilityColor = book.available_copies > 0 ? '#10b981' : '#ef4444';
+            row.innerHTML = `
+                <td>${book.book_id}</td>
+                <td><strong>${book.title}</strong></td>
+                <td>${book.isbn || 'N/A'}</td>
+                <td>${book.author_name}</td>
+                <td><span class="badge badge-success">${book.category_name}</span></td>
+                <td>${book.publication_year || 'N/A'}</td>
+                <td>${book.total_copies}</td>
+                <td style="color: ${availabilityColor}; font-weight: bold;">${book.available_copies}</td>
+            `;
+            tbody.appendChild(row);
+        });
+    }
+
+    // Filter books based on search criteria
+    function filterBooks() {
+        const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+        const authorFilter = document.getElementById('authorFilter').value;
+        const categoryFilter = document.getElementById('categoryFilter').value;
+        const availabilityFilter = document.getElementById('availabilityFilter').value;
+        
+        const filtered = currentBooks.filter(book => {
+            // Search by title or ISBN
+            const matchesSearch = book.title.toLowerCase().includes(searchTerm) || 
+                                 (book.isbn && book.isbn.toLowerCase().includes(searchTerm));
+            
+            // Filter by author
+            const matchesAuthor = authorFilter === 'all' || book.author_name === authorFilter;
+            
+            // Filter by category
+            const matchesCategory = categoryFilter === 'all' || book.category_name === categoryFilter;
+            
+            // Filter by availability
+            let matchesAvailability = true;
+            if (availabilityFilter === 'available') {
+                matchesAvailability = book.available_copies > 0;
+            } else if (availabilityFilter === 'unavailable') {
+                matchesAvailability = book.available_copies === 0;
+            }
+            
+            return matchesSearch && matchesAuthor && matchesCategory && matchesAvailability;
+        });
+        
+        renderBooks(filtered);
+        
+        // Update filter status
+        const statusDiv = document.getElementById('filterStatus');
+        if (filtered.length === currentBooks.length) {
+            statusDiv.textContent = '';
+        } else {
+            statusDiv.textContent = `Showing ${filtered.length} of ${currentBooks.length} books`;
+        }
+    }
+
+    // Clear all filters
+    function clearFilters() {
+        document.getElementById('searchInput').value = '';
+        document.getElementById('authorFilter').value = 'all';
+        document.getElementById('categoryFilter').value = 'all';
+        document.getElementById('availabilityFilter').value = 'all';
+        document.getElementById('filterStatus').textContent = '';
+        renderBooks();
+    }
+
+    // Open modal for adding new book
+    async function openAddModal() {
+        document.getElementById('bookForm').reset();
+        
+        // Load authors and categories from database (Requirement 3c)
+        await loadAuthors();
+        await loadCategories();
+        
+        document.getElementById('bookModal').classList.add('active');
+    }
+
+    // Load authors for dropdown (dynamic from database)
+    async function loadAuthors() {
+        try {
+            const response = await fetch('/api/authors');
+            const authors = await response.json();
+            
+            const select = document.getElementById('authorId');
+            select.innerHTML = '<option value="">-- Select Author --</option>';
+            
+            authors.forEach(author => {
+                const option = document.createElement('option');
+                option.value = author.author_id;
+                option.textContent = `${author.name} (${author.country})`;
+                select.appendChild(option);
+            });
+        } catch (error) {
+            showAlert('Error loading authors: ' + error.message, 'error');
+        }
+    }
+
+    // Load categories for dropdown (dynamic from database)
+    async function loadCategories() {
+        try {
+            const response = await fetch('/api/categories');
+            const categories = await response.json();
+            
+            const select = document.getElementById('categoryId');
+            select.innerHTML = '<option value="">-- Select Category --</option>';
+            
+            categories.forEach(category => {
+                const option = document.createElement('option');
+                option.value = category.category_id;
+                option.textContent = category.category_name;
+                select.appendChild(option);
+            });
+        } catch (error) {
+            showAlert('Error loading categories: ' + error.message, 'error');
+        }
+    }
+
+    // Close modal
+    function closeModal() {
+        document.getElementById('bookModal').classList.remove('active');
+    }
+
+    // Handle form submission
+    document.getElementById('bookForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const totalCopies = parseInt(document.getElementById('totalCopies').value);
+        const data = {
+            title: document.getElementById('title').value,
+            isbn: document.getElementById('isbn').value,
+            author_id: document.getElementById('authorId').value,
+            category_id: document.getElementById('categoryId').value,
+            publication_year: document.getElementById('publicationYear').value || null,
+            total_copies: totalCopies,
+            available_copies: totalCopies
+        };
+        
+        try {
+            const response = await fetch('/api/books', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                showAlert(result.message, 'success');
+                closeModal();
+                loadBooks();
+            } else {
+                showAlert(result.error, 'error');
+            }
+        } catch (error) {
+            showAlert('Error adding book: ' + error.message, 'error');
+        }
+    });
+
+    // Show alert message
+    function showAlert(message, type) {
+        const alertContainer = document.getElementById('alertContainer');
+        const alert = document.createElement('div');
+        alert.className = `alert alert-${type}`;
+        alert.textContent = message;
+        alertContainer.appendChild(alert);
+        
+        setTimeout(() => {
+            alert.remove();
+        }, 5000);
+    }
+</script>
+{% endblock %}
+

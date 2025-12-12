@@ -1,0 +1,9 @@
+# Library Management System - Python Dependencies
+# Stage 2 - Due: 11/7/2025
+
+# Flask - Web framework for the application
+Flask==3.0.0
+
+# Note: SQLite3 is included with Python standard library (no separate install needed)
+# All database operations use built-in sqlite3 module with prepared statements
+

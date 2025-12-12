@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+
+{% block title %}Members Management{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+    <h2 style="margin: 0;">Members Management</h2>
+    <button class="btn btn-primary" onclick="openAddModal()">+ Add New Member</button>
+</div>
+
+<div id="alertContainer"></div>
+
+<!-- Filter Bar -->
+<div style="background: #f9fafb; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+    <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 200px;">
+            <input type="text" id="searchInput" placeholder="🔍 Search by name or email..." 
+                   style="width: 100%; padding: 10px; border: 2px solid #e5e7eb; border-radius: 8px;"
+                   onkeyup="filterMembers()">
+        </div>
+        <div style="min-width: 150px;">
+            <select id="statusFilter" style="width: 100%; padding: 10px;" onchange="filterMembers()">
+                <option value="all">All Status</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+            </select>
+        </div>
+        <div style="min-width: 120px;">
+            <input type="number" id="minAgeFilter" placeholder="Min Age" 
+                   style="width: 100%; padding: 10px;" onchange="filterMembers()">
+        </div>
+        <div style="min-width: 120px;">
+            <input type="number" id="maxAgeFilter" placeholder="Max Age" 
+                   style="width: 100%; padding: 10px;" onchange="filterMembers()">
+        </div>
+        <button class="btn btn-warning" onclick="clearFilters()" style="padding: 10px 20px;">Clear Filters</button>
+    </div>
+    <div id="filterStatus" style="margin-top: 10px; color: #667eea; font-weight: 600;"></div>
+</div>
+
+<table id="membersTable">
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Email</th>
+            <th>Phone</th>
+            <th>Age</th>
+            <th>Membership Date</th>
+            <th>Status</th>
+            <th>Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        <!-- Members will be loaded here -->
+    </tbody>
+</table>
+
+<!-- Add/Edit Member Modal -->
+<div id="memberModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3 id="modalTitle">Add New Member</h3>
+            <span class="close" onclick="closeModal()">&times;</span>
+        </div>
+        <form id="memberForm">
+            <input type="hidden" id="memberId">
+            
+            <div class="form-group">
+                <label for="name">Name *</label>
+                <input type="text" id="name" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="email">Email *</label>
+                <input type="email" id="email" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="phone">Phone</label>
+                <input type="tel" id="phone">
+            </div>
+            
+            <div class="form-group">
+                <label for="age">Age</label>
+                <input type="number" id="age" min="1" max="120">
+            </div>
+            
+            <div class="form-group">
+                <label for="status">Status</label>
+                <select id="status">
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                </select>
+            </div>
+            
+            <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <button type="submit" class="btn btn-success">Save</button>
+                <button type="button" class="btn btn-danger" onclick="closeModal()">Cancel</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let currentMembers = [];
+
+    // Load members on page load
+    document.addEventListener('DOMContentLoaded', () => {
+        loadMembers();
+    });
+
+    // Load all members from API
+    async function loadMembers() {
+        try {
+            const response = await fetch('/api/members');
+            currentMembers = await response.json();
+            renderMembers();
+        } catch (error) {
+            showAlert('Error loading members: ' + error.message, 'error');
+        }
+    }
+
+    // Render members table
+    function renderMembers(membersToRender = null) {
+        const tbody = document.querySelector('#membersTable tbody');
+        tbody.innerHTML = '';
+        
+        const members = membersToRender || currentMembers;
+        
+        if (members.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 30px; color: #6b7280;">No members found matching the filters</td></tr>';
+            return;
+        }
+        
+        members.forEach(member => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${member.member_id}</td>
+                <td>${member.name}</td>
+                <td>${member.email}</td>
+                <td>${member.phone || 'N/A'}</td>
+                <td>${member.age || 'N/A'}</td>
+                <td>${member.membership_date}</td>
+                <td><span class="badge badge-${member.status === 'active' ? 'success' : 'warning'}">${member.status}</span></td>
+                <td>
+                    <button class="btn btn-warning" style="padding: 8px 16px; margin-right: 5px;" onclick="editMember(${member.member_id})">Edit</button>
+                    <button class="btn btn-danger" style="padding: 8px 16px;" onclick="deleteMember(${member.member_id}, '${member.name}')">Delete</button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+    }
+
+    // Filter members based on search criteria
+    function filterMembers() {
+        const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+        const statusFilter = document.getElementById('statusFilter').value;
+        const minAge = parseInt(document.getElementById('minAgeFilter').value) || 0;
+        const maxAge = parseInt(document.getElementById('maxAgeFilter').value) || 999;
+        
+        const filtered = currentMembers.filter(member => {
+            // Search by name or email
+            const matchesSearch = member.name.toLowerCase().includes(searchTerm) || 
+                                 member.email.toLowerCase().includes(searchTerm);
+            
+            // Filter by status
+            const matchesStatus = statusFilter === 'all' || member.status === statusFilter;
+            
+            // Filter by age range
+            const memberAge = member.age || 0;
+            const matchesAge = memberAge >= minAge && memberAge <= maxAge;
+            
+            return matchesSearch && matchesStatus && matchesAge;
+        });
+        
+        renderMembers(filtered);
+        
+        // Update filter status
+        const statusDiv = document.getElementById('filterStatus');
+        if (filtered.length === currentMembers.length) {
+            statusDiv.textContent = '';
+        } else {
+            statusDiv.textContent = `Showing ${filtered.length} of ${currentMembers.length} members`;
+        }
+    }
+
+    // Clear all filters
+    function clearFilters() {
+        document.getElementById('searchInput').value = '';
+        document.getElementById('statusFilter').value = 'all';
+        document.getElementById('minAgeFilter').value = '';
+        document.getElementById('maxAgeFilter').value = '';
+        document.getElementById('filterStatus').textContent = '';
+        renderMembers();
+    }
+
+    // Open modal for adding new member
+    function openAddModal() {
+        document.getElementById('modalTitle').textContent = 'Add New Member';
+        document.getElementById('memberForm').reset();
+        document.getElementById('memberId').value = '';
+        document.getElementById('memberModal').classList.add('active');
+    }
+
+    // Open modal for editing member
+    function editMember(memberId) {
+        const member = currentMembers.find(m => m.member_id === memberId);
+        if (!member) return;
+        
+        document.getElementById('modalTitle').textContent = 'Edit Member';
+        document.getElementById('memberId').value = member.member_id;
+        document.getElementById('name').value = member.name;
+        document.getElementById('email').value = member.email;
+        document.getElementById('phone').value = member.phone || '';
+        document.getElementById('age').value = member.age || '';
+        document.getElementById('status').value = member.status;
+        
+        document.getElementById('memberModal').classList.add('active');
+    }
+
+    // Close modal
+    function closeModal() {
+        document.getElementById('memberModal').classList.remove('active');
+    }
+
+    // Handle form submission (INSERT or UPDATE)
+    document.getElementById('memberForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const memberId = document.getElementById('memberId').value;
+        const data = {
+            name: document.getElementById('name').value,
+            email: document.getElementById('email').value,
+            phone: document.getElementById('phone').value,
+            age: document.getElementById('age').value ? parseInt(document.getElementById('age').value) : null,
+            status: document.getElementById('status').value
+        };
+        
+        try {
+            let response;
+            if (memberId) {
+                // UPDATE operation
+                response = await fetch(`/api/members/${memberId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+            } else {
+                // INSERT operation
+                data.membership_date = new Date().toISOString().split('T')[0];
+                response = await fetch('/api/members', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+            }
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                showAlert(result.message, 'success');
+                closeModal();
+                loadMembers();
+            } else {
+                showAlert(result.error, 'error');
+            }
+        } catch (error) {
+            showAlert('Error saving member: ' + error.message, 'error');
+        }
+    });
+
+    // DELETE operation
+    async function deleteMember(memberId, memberName) {
+        if (!confirm(`Are you sure you want to delete ${memberName}?`)) {
+            return;
+        }
+        
+        try {
+            const response = await fetch(`/api/members/${memberId}`, {
+                method: 'DELETE'
+            });
+            
+            const result = await response.json();
+            
+            if (response.ok) {
+                showAlert(result.message, 'success');
+                loadMembers();
+            } else {
+                showAlert(result.error, 'error');
+            }
+        } catch (error) {
+            showAlert('Error deleting member: ' + error.message, 'error');
+        }
+    }
+
+    // Show alert message
+    function showAlert(message, type) {
+        const alertContainer = document.getElementById('alertContainer');
+        const alert = document.createElement('div');
+        alert.className = `alert alert-${type}`;
+        alert.textContent = message;
+        alertContainer.appendChild(alert);
+        
+        setTimeout(() => {
+            alert.remove();
+        }, 5000);
+    }
+</script>
+{% endblock %}
+
