@@ -38,7 +38,7 @@ A complete Library Management System that demonstrates database concepts includi
 | `books` | `book_id` | `author_id`, `category_id` | Book inventory |
 | `checkouts` | `checkout_id` | `book_id`, `member_id` | Borrowing transactions |
 
-### Indexes (Stage 3)
+### Indexes 
 
 6 indexes created for query optimization:
 
@@ -53,7 +53,7 @@ A complete Library Management System that demonstrates database concepts includi
 
 ---
 
-## 🔒 Security Features (Stage 3)
+## 🔒 Security Features 
 
 ### SQL Injection Protection - Defense in Depth
 
@@ -125,7 +125,7 @@ Error messages never expose SQL details to users:
 
 ---
 
-## 🔄 Transactions & Isolation Levels (Stage 3)
+## 🔄 Transactions & Isolation Levels 
 
 ### Transaction Implementation
 
@@ -243,28 +243,6 @@ CS348_Project/
     ├── books.html         # Books with dynamic dropdowns (Requirement 3)
     └── checkouts.html     # Checkouts with dynamic dropdowns (Requirement 3)
 ```
-
----
-
-## 📝 Stage 2 Requirements Met
-
-| Requirement | Grade % | Implementation |
-|-------------|---------|----------------|
-| Database Design | 10% | 5 tables, PKs, FKs, 6 indexes |
-| CRUD Operations (Req 1) | 25% | Insert/Update/Delete on Members with prepared statements |
-| Filtering & Reports (Req 2) | 25% | Age/date range filters, before/after reports, statistics |
-| Dynamic UI (Req 3) | 5% | Dropdowns from database (authors, categories, members, books) |
-
----
-
-## 📝 Stage 3 Requirements Met
-
-| Requirement | Grade % | Implementation |
-|-------------|---------|----------------|
-| SQL Injection Protection | 9% | Defense-in-depth: Prepared statements, input sanitization, input validation, whitelist validation, safe error messages |
-| Indexes | 8% | 6 indexes supporting reports, filtering, and dropdown queries |
-| Transactions & Isolation | 8% | IMMEDIATE isolation level, explicit commit/rollback, atomic multi-table operations |
-
 ---
 
 ## 🛠️ Technology Stack
