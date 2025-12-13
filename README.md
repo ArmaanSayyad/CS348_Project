@@ -200,7 +200,7 @@ except Exception as e:
 
 5. **Open your browser and navigate to:**
    ```
-   http://localhost:5000
+   http://127.0.0.1:5000
    ```
 
 ### Quick Start (Alternative)
